@@ -10,7 +10,6 @@ The code of this project is partially written with DeepSeek.
 
 - Scheduled battery saver: turn on at a start time, turn off at an end time
 - Weekday selection, Monday to Sunday
-- Working modes: Shizuku, root
 - Material You with dynamic color
 - Themes: follow system, light, dark
 - Languages: follow system, Simplified Chinese, Traditional Chinese, English
@@ -26,15 +25,9 @@ The code of this project is partially written with DeepSeek.
 ## Usage
 
 1. Install the APK and open Dormancy.
-2. Open Settings, pick a working mode: Shizuku or root.
+2. Open Settings, pick a working mode.
 3. Turn on "Scheduled battery saver".
 4. Tap "Schedule" to set the start time, the end time and the weekdays.
-
-Working mode notes:
-
-- Shizuku: install [Shizuku](https://shizuku.rikka.app/), start it, grant the permission when the app asks for it.
-- Root: grant root access to the app in the root manager.
-- None: the schedule does not run.
 
 ## Build
 
