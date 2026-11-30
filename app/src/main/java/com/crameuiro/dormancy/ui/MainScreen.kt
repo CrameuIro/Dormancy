@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +54,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.crameuiro.dormancy.App
 import com.crameuiro.dormancy.R
 import com.crameuiro.dormancy.data.AppState
+import com.crameuiro.dormancy.data.Prefs
 import com.crameuiro.dormancy.data.WorkMode
 import com.crameuiro.dormancy.power.PowerTool
 import com.crameuiro.dormancy.schedule.Scheduler
+import com.crameuiro.dormancy.schedule.Sync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,6 +74,9 @@ import java.util.Locale
 
 /** 点击计划条目后依次弹出的流程：开始时间 → 结束时间 → 星期。 */
 private enum class PickerStage { NONE, START, END, DAYS }
+
+/** 三步都确认后才写回设置，中途取消等于什么都没改。 */
+private data class ScheduleDraft(val start: Int, val end: Int, val days: Int)
 
 private fun dayBit(dayOfWeek: Int): Int = 1 shl (dayOfWeek - 1)
 
@@ -85,31 +94,26 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     ) { }
 
     var pickerStage by remember { mutableStateOf(PickerStage.NONE) }
+    var draft by remember { mutableStateOf<ScheduleDraft?>(null) }
     var showKeepSaverDialog by remember { mutableStateOf(false) }
+    // 对话框里的“关闭”是否连定时一起停用：关主开关时是，改时间后不是。
+    var dialogStopsSchedule by remember { mutableStateOf(false) }
 
-    fun disableSchedule(alsoDisableSaver: Boolean) {
-        prefs.setScheduleEnabled(false)
-        Scheduler.reschedule(context, prefs.state.value)
-        if (!alsoDisableSaver) return
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                val saved = prefs.state.value.workMode
-                // 优先用用户已选的工作方式；未选时退回任意可用的方式，避免对话框点了“关闭”却什么也没发生。
-                val candidates = if (saved != WorkMode.NONE) {
-                    listOf(saved, WorkMode.ROOT, WorkMode.SHIZUKU)
-                } else {
-                    listOf(WorkMode.ROOT, WorkMode.SHIZUKU)
-                }
-                var done = false
-                for (mode in candidates) {
-                    if (!PowerTool.isModeUsable(context, mode)) continue
-                    if (PowerTool.setBatterySaver(mode, false).isSuccess) {
-                        done = true
-                        break
-                    }
-                }
-                done
+    // 回到前台时再对齐一次：从系统设置页返回、从后台切回都可能错过切换时刻。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch { withContext(Dispatchers.IO) { Sync.run(context, prefs) } }
             }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun turnOffSaver() {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { setSaverBlocking(context, prefs, false) }
             if (ok) {
                 prefs.setAppliedOn(false)
             } else {
@@ -118,11 +122,39 @@ fun MainScreen(onOpenSettings: () -> Unit) {
         }
     }
 
+    fun disableSchedule(alsoDisableSaver: Boolean) {
+        prefs.setScheduleEnabled(false)
+        Scheduler.reschedule(context, prefs.state.value)
+        if (alsoDisableSaver) turnOffSaver()
+    }
+
+    /** 时间/星期改完后立刻对齐：在窗口内就开，不在窗口内且省电模式开着就问用户。 */
+    fun applyScheduleChange() {
+        val current = prefs.state.value
+        Scheduler.reschedule(context, current)
+        if (!current.scheduleEnabled || current.workMode == WorkMode.NONE) return
+        if (Scheduler.isInWindow(current.startMinute, current.endMinute, current.days)) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { setSaverBlocking(context, prefs, true) }
+                if (ok) {
+                    prefs.setAppliedOn(true)
+                } else {
+                    Toast.makeText(context, R.string.toast_need_work_mode, Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else if (PowerTool.isBatterySaverOn(context)) {
+            dialogStopsSchedule = false
+            showKeepSaverDialog = true
+        } else {
+            prefs.setAppliedOn(false)
+        }
+    }
+
     fun onSwitch(checked: Boolean) {
         if (!checked) {
             // 只看设备的真实状态：即使省电模式是用户手动开的、或应用记忆与实际不同步，也能正确询问。
-            val saverOn = PowerTool.isBatterySaverOn(context)
-            if (saverOn) {
+            if (PowerTool.isBatterySaverOn(context)) {
+                dialogStopsSchedule = true
                 showKeepSaverDialog = true
             } else {
                 disableSchedule(false)
@@ -201,13 +233,12 @@ fun MainScreen(onOpenSettings: () -> Unit) {
             )
 
             ScheduleRowCard(
-                rangeText = stringResource(
-                    R.string.main_time_range,
-                    formatMinute(state.startMinute),
-                    formatMinute(state.endMinute)
-                ),
-                daysText = daysLabel(state.days),
-                onClick = { pickerStage = PickerStage.START }
+                rangeText = rangeLabel(state.startMinute, state.endMinute, state.days),
+                daysText = daysLabel(state.startMinute, state.endMinute, state.days),
+                onClick = {
+                    draft = ScheduleDraft(state.startMinute, state.endMinute, state.days)
+                    pickerStage = PickerStage.START
+                }
             )
         }
     }
@@ -215,19 +246,16 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     if (pickerStage == PickerStage.START) {
         TimePickerDialog(
             title = stringResource(R.string.main_time_start),
-            initialMinute = prefs.state.value.startMinute,
-            onDismiss = { pickerStage = PickerStage.NONE },
+            initialMinute = draft?.start ?: state.startMinute,
+            onDismiss = {
+                pickerStage = PickerStage.NONE
+                draft = null
+            },
             onConfirm = { minute ->
-                val current = prefs.state.value
-                if (minute == current.endMinute) {
-                    pickerStage = PickerStage.NONE
-                    Toast.makeText(context, R.string.toast_same_time, Toast.LENGTH_SHORT).show()
-                } else {
-                    prefs.setStartMinute(minute)
-                    Scheduler.reschedule(context, prefs.state.value)
-                    // 保存开始时间后紧接着询问结束时间，省掉一次多余的点击。
-                    pickerStage = PickerStage.END
-                }
+                draft = (draft ?: ScheduleDraft(state.startMinute, state.endMinute, state.days))
+                    .copy(start = minute)
+                // 保存开始时间后紧接着询问结束时间，省掉一次多余的点击。
+                pickerStage = PickerStage.END
             }
         )
     }
@@ -235,32 +263,37 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     if (pickerStage == PickerStage.END) {
         TimePickerDialog(
             title = stringResource(R.string.main_time_end),
-            initialMinute = prefs.state.value.endMinute,
-            onDismiss = { pickerStage = PickerStage.NONE },
+            initialMinute = draft?.end ?: state.endMinute,
+            onDismiss = {
+                pickerStage = PickerStage.NONE
+                draft = null
+            },
             onConfirm = { minute ->
-                val current = prefs.state.value
-                if (minute == current.startMinute) {
-                    Toast.makeText(context, R.string.toast_same_time, Toast.LENGTH_SHORT).show()
-                } else {
-                    prefs.setEndMinute(minute)
-                    Scheduler.reschedule(context, prefs.state.value)
-                    pickerStage = PickerStage.DAYS
-                }
+                draft = (draft ?: ScheduleDraft(state.startMinute, state.endMinute, state.days))
+                    .copy(end = minute)
+                pickerStage = PickerStage.DAYS
             }
         )
     }
 
     if (pickerStage == PickerStage.DAYS) {
         WeekdayDialog(
-            initialDays = prefs.state.value.days,
-            onDismiss = { pickerStage = PickerStage.NONE },
+            initialDays = draft?.days ?: state.days,
+            onDismiss = {
+                pickerStage = PickerStage.NONE
+                draft = null
+            },
             onConfirm = { mask ->
                 if (mask and AppState.ALL_DAYS == 0) {
                     Toast.makeText(context, R.string.toast_weekday_none, Toast.LENGTH_SHORT).show()
                 } else {
+                    val pending = draft ?: ScheduleDraft(state.startMinute, state.endMinute, mask)
+                    prefs.setStartMinute(pending.start)
+                    prefs.setEndMinute(pending.end)
                     prefs.setDays(mask)
-                    Scheduler.reschedule(context, prefs.state.value)
                     pickerStage = PickerStage.NONE
+                    draft = null
+                    applyScheduleChange()
                 }
             }
         )
@@ -268,24 +301,44 @@ fun MainScreen(onOpenSettings: () -> Unit) {
 
     if (showKeepSaverDialog) {
         KeepSaverDialog(
+            text = stringResource(
+                if (dialogStopsSchedule) R.string.dialog_turn_off_saver_text
+                else R.string.dialog_turn_off_saver_change_text
+            ),
             onDismiss = {
                 showKeepSaverDialog = false
-                disableSchedule(false)
+                if (dialogStopsSchedule) disableSchedule(false)
             },
             onTurnOff = {
                 showKeepSaverDialog = false
-                disableSchedule(true)
+                if (dialogStopsSchedule) disableSchedule(true) else turnOffSaver()
             },
             onKeep = {
                 showKeepSaverDialog = false
-                disableSchedule(false)
+                if (dialogStopsSchedule) disableSchedule(false)
             }
         )
     }
 }
 
+/** 按“已选工作方式 → root → Shizuku”的顺序找一个能用的身份执行切换。 */
+private fun setSaverBlocking(context: Context, prefs: Prefs, enable: Boolean): Boolean {
+    val saved = prefs.state.value.workMode
+    val candidates = if (saved != WorkMode.NONE) {
+        listOf(saved, WorkMode.ROOT, WorkMode.SHIZUKU)
+    } else {
+        listOf(WorkMode.ROOT, WorkMode.SHIZUKU)
+    }
+    for (mode in candidates) {
+        if (!PowerTool.isModeUsable(context, mode)) continue
+        if (PowerTool.setBatterySaver(mode, enable).isSuccess) return true
+    }
+    return false
+}
+
 @Composable
 private fun KeepSaverDialog(
+    text: String,
     onDismiss: () -> Unit,
     onTurnOff: () -> Unit,
     onKeep: () -> Unit,
@@ -293,7 +346,7 @@ private fun KeepSaverDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_turn_off_saver_title)) },
-        text = { Text(stringResource(R.string.dialog_turn_off_saver_text)) },
+        text = { Text(text) },
         confirmButton = {
             TextButton(onClick = onTurnOff) {
                 Text(stringResource(R.string.action_turn_off_saver))
@@ -371,8 +424,27 @@ private fun formatMinute(minuteOfDay: Int): String =
 private fun dayName(dayOfWeek: Int): String =
     DayOfWeek.of(dayOfWeek).getDisplayName(TextStyle.SHORT, Locale.getDefault())
 
+/** 开始与结束相同 = 全天模式；同时选中每天时就是“始终”。 */
 @Composable
-private fun daysLabel(days: Int): String {
+private fun rangeLabel(startMinute: Int, endMinute: Int, days: Int): String {
+    if (startMinute != endMinute) {
+        return stringResource(
+            R.string.main_time_range,
+            formatMinute(startMinute),
+            formatMinute(endMinute)
+        )
+    }
+    return if (days and AppState.ALL_DAYS == AppState.ALL_DAYS) {
+        stringResource(R.string.main_always)
+    } else {
+        stringResource(R.string.main_all_day)
+    }
+}
+
+@Composable
+private fun daysLabel(startMinute: Int, endMinute: Int, days: Int): String? {
+    // “始终”不需要再列出星期。
+    if (startMinute == endMinute && days and AppState.ALL_DAYS == AppState.ALL_DAYS) return null
     if (days and AppState.ALL_DAYS == AppState.ALL_DAYS) {
         return stringResource(R.string.main_days_every_day)
     }
@@ -436,7 +508,7 @@ private fun ScheduleCard(
 @Composable
 private fun ScheduleRowCard(
     rangeText: String,
-    daysText: String,
+    daysText: String?,
     onClick: () -> Unit,
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -472,12 +544,14 @@ private fun ScheduleRowCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = daysText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (daysText != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = daysText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

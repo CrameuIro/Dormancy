@@ -19,9 +19,13 @@ object Scheduler {
     fun isDayEnabled(days: Int, day: DayOfWeek): Boolean =
         days and (1 shl (day.value - 1)) != 0
 
+    /** 开始与结束时间相同 = 0 分钟窗口，表示选中的日子里全天开启。 */
+    fun isAllDay(startMinute: Int, endMinute: Int): Boolean = startMinute == endMinute
+
     /**
      * 某个时刻是否落在计划窗口内。跨零点时 [0:00, end) 这一段归属于前一天，
      * 所以周末不开启时，周六 00:30 仍算在周五晚上的窗口里。
+     * 全天模式下窗口没有起止，只看当天是否被选中。
      */
     fun isInWindow(
         startMinute: Int,
@@ -29,7 +33,8 @@ object Scheduler {
         days: Int,
         now: LocalDateTime = LocalDateTime.now(),
     ): Boolean {
-        if (startMinute == endMinute || days and AppState.ALL_DAYS == 0) return false
+        if (days and AppState.ALL_DAYS == 0) return false
+        if (isAllDay(startMinute, endMinute)) return isDayEnabled(days, now.dayOfWeek)
         val current = now.hour * 60 + now.minute
         val today = now.dayOfWeek
         return if (startMinute < endMinute) {
@@ -54,6 +59,8 @@ object Scheduler {
         val endAnchor = if (state.startMinute > state.endMinute) 1 else 0
         nextOccurrence(state.startMinute, state.days, now, 0)
             ?.let { scheduleAt(context, ACTION_ENABLE, it) }
+        // 全天 / 始终没有关闭时刻，不排关闭闹钟。
+        if (isAllDay(state.startMinute, state.endMinute)) return
         nextOccurrence(state.endMinute, state.days, now, endAnchor)
             ?.let { scheduleAt(context, ACTION_DISABLE, it) }
     }

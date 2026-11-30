@@ -10,9 +10,10 @@
     <string name="main_time_range">%1$s – %2$s</string>
     <string name="main_settings">Settings</string>
     <string name="main_days_every_day">Every day</string>
+    <string name="main_all_day">All day</string>
+    <string name="main_always">Always</string>
     <string name="toast_need_work_mode">Choose a working mode in Settings first</string>
     <string name="toast_mode_unavailable">%1$s is unavailable — check permissions</string>
-    <string name="toast_same_time">Start and end time must differ</string>
     <string name="toast_exact_alarm">Allow "Alarms &amp; reminders" for on-time switching</string>
     <string name="toast_shizuku_denied">Shizuku permission denied</string>
     <string name="toast_shizuku_not_installed">Shizuku is not installed</string>
@@ -21,6 +22,7 @@
     <string name="toast_weekday_none">Select at least one day</string>
     <string name="dialog_turn_off_saver_title">Turn off battery saver?</string>
     <string name="dialog_turn_off_saver_text">Battery saver is on right now. Turn it off together with the schedule?</string>
+    <string name="dialog_turn_off_saver_change_text">The new schedule does not include the current time. Turn off battery saver now?</string>
     <string name="action_turn_off_saver">Turn off</string>
     <string name="action_keep_saver">Keep on</string>
     <string name="weekday_dialog_title">Turn on on these days</string>

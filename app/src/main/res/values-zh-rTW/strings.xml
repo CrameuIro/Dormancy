@@ -9,9 +9,10 @@
     <string name="main_time_range">%1$s – %2$s</string>
     <string name="main_settings">設定</string>
     <string name="main_days_every_day">每天</string>
+    <string name="main_all_day">全天</string>
+    <string name="main_always">始終</string>
     <string name="toast_need_work_mode">請先在設定中選擇工作方式</string>
     <string name="toast_mode_unavailable">%1$s 目前無法使用，請檢查權限</string>
-    <string name="toast_same_time">開啟時間與關閉時間不能相同</string>
     <string name="toast_exact_alarm">請允許「鬧鐘與提醒」以確保準時執行</string>
     <string name="toast_shizuku_denied">未授予 Shizuku 權限</string>
     <string name="toast_shizuku_not_installed">未安裝 Shizuku</string>
@@ -20,6 +21,7 @@
     <string name="toast_weekday_none">請至少選擇一天</string>
     <string name="dialog_turn_off_saver_title">要關閉省電模式嗎？</string>
     <string name="dialog_turn_off_saver_text">省電模式目前處於開啟狀態，是否隨定時一起關閉？</string>
+    <string name="dialog_turn_off_saver_change_text">新的時間段不包含目前時刻，是否關閉省電模式？</string>
     <string name="action_turn_off_saver">關閉</string>
     <string name="action_keep_saver">保持開啟</string>
     <string name="weekday_dialog_title">在這些日子開啟</string>

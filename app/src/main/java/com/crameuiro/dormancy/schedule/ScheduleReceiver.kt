@@ -4,31 +4,21 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.crameuiro.dormancy.App
-import com.crameuiro.dormancy.data.WorkMode
-import com.crameuiro.dormancy.power.PowerTool
 
+/**
+ * 所有入口都只做一件事：按“此刻应该在窗口内还是窗口外”重新对齐一次。
+ * 闹钟提前/延后触发、错过某个切换点、系统改了时间，都能靠这一次对齐自愈。
+ */
 class ScheduleReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as? App ?: return
         val prefs = app.prefs
-        val action = intent.action ?: return
+        if (intent.action == null) return
         val pendingResult = goAsync()
         Thread {
             try {
-                if (action == Scheduler.ACTION_ENABLE || action == Scheduler.ACTION_DISABLE) {
-                    val enable = action == Scheduler.ACTION_ENABLE
-                    val state = prefs.state.value
-                    if (state.scheduleEnabled && state.workMode != WorkMode.NONE) {
-                        if (PowerTool.setBatterySaver(state.workMode, enable).isSuccess) {
-                            prefs.setAppliedOn(enable)
-                        }
-                    }
-                    Scheduler.reschedule(context, prefs.state.value)
-                } else {
-                    // 开机、改时间、时区变化、应用更新：补排闹钟并按需自愈
-                    Sync.run(context, prefs)
-                }
+                Sync.run(context, prefs)
             } finally {
                 pendingResult.finish()
             }
