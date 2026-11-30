@@ -20,11 +20,15 @@ object Sync {
     /** 开启/关闭后等一会儿再读一次，确认没有被系统策略立刻改回去。 */
     private const val VERIFY_DELAY_MS = 8_000L
 
+    /** 强制重新下发时，先写反值、停一会儿再写目标值，让系统观察到一次真实的设置变化。 */
+    private const val FORCE_TOGGLE_DELAY_MS = 400L
+
     fun run(
         context: Context,
         prefs: Prefs,
         trigger: Trigger,
         verify: Boolean = false,
+        force: Boolean = false,
     ) {
         val state = prefs.state.value
         Scheduler.reschedule(context, state)
@@ -33,30 +37,34 @@ object Sync {
         if (state.workMode == WorkMode.NONE) return
 
         val desired = Scheduler.isInWindow(state.startMinute, state.endMinute, state.days)
-        val actual = PowerTool.isBatterySaverOn(context)
+        val raw = PowerTool.batterySaverRaw(context)
+        val actual = raw == 1
+
         if (desired == actual) {
-            // 实际状态已经对了，只需要把“上一次是我们设置”的记账补齐。
-            if (state.appliedOn != desired) prefs.setAppliedOn(desired)
-            if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired))
-            return
+            // 刚开机时这个值可能还是上次关机前残留的 1，而系统要等启动流程走完才真正应用。
+            // 这种“值说开着、其实没开”的情况不能相信：先写 0 制造一次变化，再写回 1。
+            if (!(force && desired)) {
+                if (state.appliedOn != desired) prefs.setAppliedOn(desired)
+                if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
+                return
+            }
+            val toggle = PowerTool.setBatterySaver(state.workMode, false)
+            if (toggle.isFailure) {
+                prefs.recordAttempt(failed(trigger, desired, raw, toggle.exceptionOrNull()))
+                return
+            }
+            runCatching { Thread.sleep(FORCE_TOGGLE_DELAY_MS) }
         }
+
         // 该关但省电模式是用户自己开的：保持不动。
         if (!desired && state.appliedOn != true) {
-            if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired))
+            if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
             return
         }
 
         val result = PowerTool.setBatterySaver(state.workMode, desired)
         if (result.isFailure) {
-            prefs.recordAttempt(
-                Attempt(
-                    at = System.currentTimeMillis(),
-                    trigger = trigger,
-                    enable = desired,
-                    ok = false,
-                    error = result.exceptionOrNull()?.message ?: "unknown error",
-                )
-            )
+            prefs.recordAttempt(failed(trigger, desired, raw, result.exceptionOrNull()))
             return
         }
         prefs.setAppliedOn(desired)
@@ -72,6 +80,7 @@ object Sync {
                 enable = desired,
                 ok = true,
                 reverted = reverted,
+                raw = raw,
             )
         )
     }
@@ -80,11 +89,21 @@ object Sync {
     private fun isKeyMoment(trigger: Trigger): Boolean =
         trigger == Trigger.BOOT || trigger == Trigger.POWER || trigger == Trigger.SCREEN
 
-    private fun skipped(trigger: Trigger, desired: Boolean) = Attempt(
+    private fun skipped(trigger: Trigger, desired: Boolean, raw: Int) = Attempt(
         at = System.currentTimeMillis(),
         trigger = trigger,
         enable = desired,
         ok = true,
         skipped = true,
+        raw = raw,
+    )
+
+    private fun failed(trigger: Trigger, desired: Boolean, raw: Int, error: Throwable?) = Attempt(
+        at = System.currentTimeMillis(),
+        trigger = trigger,
+        enable = desired,
+        ok = false,
+        error = error?.message ?: "unknown error",
+        raw = raw,
     )
 }

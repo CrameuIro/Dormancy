@@ -23,6 +23,8 @@ data class Attempt(
     val reverted: Boolean = false,
     /** 检查过但无需改变（设备状态已经正确）。 */
     val skipped: Boolean = false,
+    /** 检查时读到的 low_power 原始值；-1 表示没读到。 */
+    val raw: Int = -1,
 )
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -118,6 +120,7 @@ class Prefs(context: Context) {
                         error = if (item.isNull("error")) null else item.getString("error"),
                         reverted = item.optBoolean("reverted", false),
                         skipped = item.optBoolean("skipped", false),
+                        raw = item.optInt("raw", -1),
                     )
                 )
             }
@@ -136,6 +139,7 @@ class Prefs(context: Context) {
                     .put("error", attempt.error ?: JSONObject.NULL)
                     .put("reverted", attempt.reverted)
                     .put("skipped", attempt.skipped)
+                    .put("raw", attempt.raw)
             )
         }
         return array.toString()

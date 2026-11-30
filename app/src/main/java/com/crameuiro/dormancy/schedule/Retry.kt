@@ -1,59 +1,59 @@
 package com.crameuiro.dormancy.schedule
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import androidx.work.workDataOf
-import com.crameuiro.dormancy.App
+import android.content.Intent
+import android.os.Build
 import com.crameuiro.dormancy.data.Trigger
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.util.concurrent.TimeUnit
 
 /**
- * 开机、充电、解锁这几个时刻系统可能刚好还没把 su / Shizuku 准备好，
- * 一次失败就再也不会有第二次机会，所以用 WorkManager 排几次延后的重试：
- * 任务存在本地数据库里，进程被杀、应用被回收都不会丢，到点由系统重新拉起执行。
+ * 开机、充电、解锁这几个时刻系统可能刚好还没把 su / Shizuku 准备好，一次失败就再也没有第二次机会，
+ * 所以排几次延后的重试。
+ *
+ * 这里特意不用 WorkManager：JobScheduler 会把后台任务压到应用活跃时才执行，实测重试全部挤到
+ * 用户打开应用的那一刻才跑。AlarmManager 的 setExactAndAllowWhileIdle 在 Doze 下也能准时唤醒，
+ * 和定时开关省电用的是同一套机制。
  */
 object Retry {
 
-    private val DELAYS_SECONDS = listOf(15L, 90L, 300L)
-    private const val KEY_TRIGGER = "trigger"
+    private const val ACTION_RETRY = "com.crameuiro.dormancy.action.RETRY"
+    const val EXTRA_TRIGGER = "retry_trigger"
+
+    private val DELAYS_MS = longArrayOf(15_000L, 90_000L, 300_000L)
+    private const val BASE_REQUEST_CODE = 7100
 
     fun schedule(context: Context, trigger: Trigger) {
-        runCatching {
-            val workManager = WorkManager.getInstance(context)
-            for (delay in DELAYS_SECONDS) {
-                val request = OneTimeWorkRequestBuilder<RetryWorker>()
-                    .setInitialDelay(delay, TimeUnit.SECONDS)
-                    .setInputData(workDataOf(KEY_TRIGGER to trigger.name))
-                    .build()
-                workManager.enqueueUniqueWork(
-                    "dormancy-retry-" + delay,
-                    ExistingWorkPolicy.KEEP,
-                    request,
-                )
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        for ((index, delay) in DELAYS_MS.withIndex()) {
+            runCatching {
+                val pendingIntent = pendingIntent(context, index, trigger)
+                alarmManager.cancel(pendingIntent)
+                val at = System.currentTimeMillis() + delay
+                val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    alarmManager.canScheduleExactAlarms()
+                if (exact) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent)
+                } else {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent)
+                }
             }
         }
     }
-}
 
-class RetryWorker(
-    appContext: Context,
-    params: WorkerParameters,
-) : CoroutineWorker(appContext, params) {
+    fun triggerOf(intent: Intent): Trigger = runCatching {
+        Trigger.valueOf(intent.getStringExtra(EXTRA_TRIGGER) ?: Trigger.BOOT.name)
+    }.getOrDefault(Trigger.BOOT)
 
-    override suspend fun doWork(): Result {
-        val app = applicationContext as? App ?: return Result.success()
-        val trigger = runCatching {
-            Trigger.valueOf(inputData.getString("trigger") ?: Trigger.BOOT.name)
-        }.getOrDefault(Trigger.BOOT)
-        withContext(Dispatchers.IO) {
-            runCatching { Sync.run(applicationContext, app.prefs, trigger, verify = true) }
-        }
-        return Result.success()
+    private fun pendingIntent(context: Context, index: Int, trigger: Trigger): PendingIntent {
+        val intent = Intent(context, RetryReceiver::class.java)
+            .setAction(ACTION_RETRY)
+            .putExtra(EXTRA_TRIGGER, trigger.name)
+        return PendingIntent.getBroadcast(
+            context,
+            BASE_REQUEST_CODE + index,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 }

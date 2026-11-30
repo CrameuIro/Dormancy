@@ -339,6 +339,13 @@ private fun AttemptRow(attempt: Attempt) {
                 }
             )
         }
+        if (attempt.raw >= 0) {
+            Text(
+                text = "low_power = " + attempt.raw,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         if (!attempt.error.isNullOrBlank()) {
             Text(
                 text = attempt.error,

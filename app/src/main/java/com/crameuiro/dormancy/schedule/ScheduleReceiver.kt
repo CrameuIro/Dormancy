@@ -8,7 +8,7 @@ import com.crameuiro.dormancy.data.Trigger
 
 /**
  * 所有入口都只做一件事：按“此刻应该在窗口内还是窗口外”重新对齐一次。
- * 开机、充电、解锁这类“错过就没了”的时刻，失败还会交给 WorkManager 延后重试。
+ * 开机、充电、解锁这类“错过就没了”的时刻，失败还会排闹钟延后重试。
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
@@ -23,7 +23,8 @@ class ScheduleReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         Thread {
             try {
-                Sync.run(context, prefs, trigger)
+                // 开机时 low_power 可能还是上次关机前的残留值，必须强制重新下发一次。
+                Sync.run(context, prefs, trigger, force = trigger == Trigger.BOOT)
             } finally {
                 pendingResult.finish()
             }

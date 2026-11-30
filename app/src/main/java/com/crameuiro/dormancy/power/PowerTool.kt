@@ -47,10 +47,13 @@ object PowerTool {
      * 直接读 Settings.Global 的 low_power 值判断省电模式当前是否开启。
      * 读全局设置不需要权限，也不依赖工作方式，即使用户手动开启过也能读出来。
      */
-    fun isBatterySaverOn(context: Context): Boolean = try {
-        Settings.Global.getInt(context.contentResolver, "low_power", 0) == 1
+    fun isBatterySaverOn(context: Context): Boolean = batterySaverRaw(context) == 1
+
+    /** 原始值（0/1，读不到时返回 -1）。开机早期这个值可能还是上次关机前的残留。 */
+    fun batterySaverRaw(context: Context): Int = try {
+        Settings.Global.getInt(context.contentResolver, "low_power", 0)
     } catch (t: Throwable) {
-        false
+        -1
     }
 
     fun setBatterySaver(mode: WorkMode, enable: Boolean): Result<Unit> {
