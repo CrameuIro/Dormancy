@@ -7,6 +7,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.crameuiro.dormancy.App
+import com.crameuiro.dormancy.data.Trigger
 import java.util.concurrent.TimeUnit
 
 /**
@@ -20,7 +21,7 @@ class WatchdogWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? App ?: return Result.success()
-        runCatching { Sync.run(applicationContext, app.prefs) }
+        runCatching { Sync.run(applicationContext, app.prefs, Trigger.WATCHDOG) }
         return Result.success()
     }
 }

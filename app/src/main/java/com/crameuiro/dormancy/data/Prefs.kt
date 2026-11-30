@@ -5,8 +5,25 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class WorkMode { NONE, SHIZUKU, ROOT }
+
+/** 触发一次状态对齐的来源，用于诊断展示。 */
+enum class Trigger { BOOT, POWER, SCREEN, TIME, ALARM, WATCHDOG, APP }
+
+/** 一次下发尝试的记录：什么时候、因为什么、想开还是关、结果如何。 */
+data class Attempt(
+    val at: Long,
+    val trigger: Trigger,
+    val enable: Boolean,
+    val ok: Boolean,
+    val error: String? = null,
+    val reverted: Boolean = false,
+    /** 检查过但无需改变（设备状态已经正确）。 */
+    val skipped: Boolean = false,
+)
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -41,6 +58,16 @@ class Prefs(context: Context) {
     private val _state = MutableStateFlow(read())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
+    private val _attempts = MutableStateFlow(readAttempts())
+    val attempts: StateFlow<List<Attempt>> = _attempts.asStateFlow()
+
+    /** 只保留最近几次，够定位问题即可。 */
+    fun recordAttempt(attempt: Attempt) {
+        val next = (listOf(attempt) + _attempts.value).take(MAX_ATTEMPTS)
+        sp.edit().putString(KEY_ATTEMPTS, encodeAttempts(next)).apply()
+        _attempts.value = next
+    }
+
     /**
      * 旧版本没有“星期”概念、默认时间也是 23:00。升级时补上默认开启日；
      * 只有用户从未改过时间（仍是旧默认值）时才把时间一并迁到新的 22:00 – 07:00。
@@ -74,6 +101,44 @@ class Prefs(context: Context) {
                 else -> null
             },
         )
+    }
+
+    private fun readAttempts(): List<Attempt> = runCatching {
+        val raw = sp.getString(KEY_ATTEMPTS, null) ?: return emptyList()
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                add(
+                    Attempt(
+                        at = item.getLong("at"),
+                        trigger = Trigger.valueOf(item.getString("trigger")),
+                        enable = item.getBoolean("enable"),
+                        ok = item.getBoolean("ok"),
+                        error = if (item.isNull("error")) null else item.getString("error"),
+                        reverted = item.optBoolean("reverted", false),
+                        skipped = item.optBoolean("skipped", false),
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun encodeAttempts(list: List<Attempt>): String {
+        val array = JSONArray()
+        for (attempt in list) {
+            array.put(
+                JSONObject()
+                    .put("at", attempt.at)
+                    .put("trigger", attempt.trigger.name)
+                    .put("enable", attempt.enable)
+                    .put("ok", attempt.ok)
+                    .put("error", attempt.error ?: JSONObject.NULL)
+                    .put("reverted", attempt.reverted)
+                    .put("skipped", attempt.skipped)
+            )
+        }
+        return array.toString()
     }
 
     fun setWorkMode(mode: WorkMode) = update { it.copy(workMode = mode) }
@@ -125,6 +190,8 @@ class Prefs(context: Context) {
         private const val KEY_END = "end_minute"
         private const val KEY_DAYS = "days"
         private const val KEY_APPLIED = "applied_on"
+        private const val KEY_ATTEMPTS = "attempts"
+        private const val MAX_ATTEMPTS = 6
         private const val APPLIED_UNKNOWN = -1
         private const val APPLIED_OFF = 0
         private const val APPLIED_ON = 1

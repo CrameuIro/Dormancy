@@ -61,6 +61,7 @@ import com.crameuiro.dormancy.App
 import com.crameuiro.dormancy.R
 import com.crameuiro.dormancy.data.AppState
 import com.crameuiro.dormancy.data.Prefs
+import com.crameuiro.dormancy.data.Trigger
 import com.crameuiro.dormancy.data.WorkMode
 import com.crameuiro.dormancy.power.PowerTool
 import com.crameuiro.dormancy.schedule.Scheduler
@@ -104,7 +105,7 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { withContext(Dispatchers.IO) { Sync.run(context, prefs) } }
+                scope.launch { withContext(Dispatchers.IO) { Sync.run(context, prefs, Trigger.APP) } }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

@@ -2,20 +2,30 @@ package com.crameuiro.dormancy.schedule
 
 import android.content.Context
 import com.crameuiro.dormancy.data.AppState
+import com.crameuiro.dormancy.data.Attempt
 import com.crameuiro.dormancy.data.Prefs
+import com.crameuiro.dormancy.data.Trigger
 import com.crameuiro.dormancy.data.WorkMode
 import com.crameuiro.dormancy.power.PowerTool
 
 /**
  * 状态自愈：确保闹钟已注册，并把省电模式拉回到“当前时刻应该有的样子”。
- * 由开机、充电插拔、亮屏解锁、改时间、闹钟触发和 15 分钟巡检共同调用，调用线程必须不是主线程。
+ * 由开机、充电插拔、亮屏解锁、改时间、闹钟触发、后台巡检和回到前台共同调用，调用线程必须不是主线程。
  *
  * 只在这里“开着”或“我们上次开过”的时候动手：定时外如果省电模式是用户手动开的，
  * 后台不做任何事，避免替用户做决定；界面上的询问由 MainScreen 负责。
  */
 object Sync {
 
-    fun run(context: Context, prefs: Prefs) {
+    /** 开启/关闭后等一会儿再读一次，确认没有被系统策略立刻改回去。 */
+    private const val VERIFY_DELAY_MS = 8_000L
+
+    fun run(
+        context: Context,
+        prefs: Prefs,
+        trigger: Trigger,
+        verify: Boolean = false,
+    ) {
         val state = prefs.state.value
         Scheduler.reschedule(context, state)
         if (!state.scheduleEnabled) return
@@ -27,12 +37,54 @@ object Sync {
         if (desired == actual) {
             // 实际状态已经对了，只需要把“上一次是我们设置”的记账补齐。
             if (state.appliedOn != desired) prefs.setAppliedOn(desired)
+            if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired))
             return
         }
         // 该关但省电模式是用户自己开的：保持不动。
-        if (!desired && state.appliedOn != true) return
-        if (PowerTool.setBatterySaver(state.workMode, desired).isSuccess) {
-            prefs.setAppliedOn(desired)
+        if (!desired && state.appliedOn != true) {
+            if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired))
+            return
         }
+
+        val result = PowerTool.setBatterySaver(state.workMode, desired)
+        if (result.isFailure) {
+            prefs.recordAttempt(
+                Attempt(
+                    at = System.currentTimeMillis(),
+                    trigger = trigger,
+                    enable = desired,
+                    ok = false,
+                    error = result.exceptionOrNull()?.message ?: "unknown error",
+                )
+            )
+            return
+        }
+        prefs.setAppliedOn(desired)
+        var reverted = false
+        if (verify) {
+            runCatching { Thread.sleep(VERIFY_DELAY_MS) }
+            reverted = PowerTool.isBatterySaverOn(context) != desired
+        }
+        prefs.recordAttempt(
+            Attempt(
+                at = System.currentTimeMillis(),
+                trigger = trigger,
+                enable = desired,
+                ok = true,
+                reverted = reverted,
+            )
+        )
     }
+
+    /** 开机、充电、解锁这类“关键时刻”即使什么都不用做也要留一条记录，否则无法区分“没触发”和“不需要”。 */
+    private fun isKeyMoment(trigger: Trigger): Boolean =
+        trigger == Trigger.BOOT || trigger == Trigger.POWER || trigger == Trigger.SCREEN
+
+    private fun skipped(trigger: Trigger, desired: Boolean) = Attempt(
+        at = System.currentTimeMillis(),
+        trigger = trigger,
+        enable = desired,
+        ok = true,
+        skipped = true,
+    )
 }

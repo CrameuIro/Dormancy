@@ -44,4 +44,21 @@
     <string name="action_ok">确定</string>
     <string name="action_cancel">取消</string>
     <string name="action_back">返回</string>
+
+    <string name="diag_title">诊断</string>
+    <string name="diag_device">当前省电模式</string>
+    <string name="diag_on">开启</string>
+    <string name="diag_off">关闭</string>
+    <string name="diag_empty">还没有记录切换尝试。</string>
+    <string name="diag_result_ok">成功</string>
+    <string name="diag_result_failed">失败</string>
+    <string name="diag_result_skipped">无需更改</string>
+    <string name="diag_result_reverted">被系统关闭</string>
+    <string name="diag_trigger_boot">开机</string>
+    <string name="diag_trigger_power">电源</string>
+    <string name="diag_trigger_screen">解锁</string>
+    <string name="diag_trigger_time">改时间</string>
+    <string name="diag_trigger_alarm">闹钟</string>
+    <string name="diag_trigger_watchdog">巡检</string>
+    <string name="diag_trigger_app">打开应用</string>
 </resources>

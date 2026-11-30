@@ -4,24 +4,46 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.crameuiro.dormancy.App
+import com.crameuiro.dormancy.data.Trigger
 
 /**
  * 所有入口都只做一件事：按“此刻应该在窗口内还是窗口外”重新对齐一次。
- * 闹钟提前/延后触发、错过某个切换点、系统改了时间，都能靠这一次对齐自愈。
+ * 开机、充电、解锁这类“错过就没了”的时刻，失败还会交给 WorkManager 延后重试。
  */
 class ScheduleReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as? App ?: return
         val prefs = app.prefs
-        if (intent.action == null) return
+        val action = intent.action ?: return
+        val trigger = triggerOf(action)
+        if (trigger == Trigger.BOOT || trigger == Trigger.POWER || trigger == Trigger.SCREEN) {
+            Retry.schedule(context, trigger)
+        }
         val pendingResult = goAsync()
         Thread {
             try {
-                Sync.run(context, prefs)
+                Sync.run(context, prefs, trigger)
             } finally {
                 pendingResult.finish()
             }
         }.start()
+    }
+
+    private fun triggerOf(action: String): Trigger = when (action) {
+        Intent.ACTION_BOOT_COMPLETED,
+        Intent.ACTION_LOCKED_BOOT_COMPLETED,
+        Intent.ACTION_MY_PACKAGE_REPLACED -> Trigger.BOOT
+
+        Intent.ACTION_POWER_CONNECTED,
+        Intent.ACTION_POWER_DISCONNECTED -> Trigger.POWER
+
+        Intent.ACTION_SCREEN_ON,
+        Intent.ACTION_USER_PRESENT -> Trigger.SCREEN
+
+        Intent.ACTION_TIME_CHANGED,
+        Intent.ACTION_TIMEZONE_CHANGED -> Trigger.TIME
+
+        else -> Trigger.ALARM
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,22 +35,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.crameuiro.dormancy.App
 import com.crameuiro.dormancy.R
+import com.crameuiro.dormancy.data.Attempt
 import com.crameuiro.dormancy.data.LanguageMode
 import com.crameuiro.dormancy.data.ThemeMode
+import com.crameuiro.dormancy.data.Trigger
 import com.crameuiro.dormancy.data.WorkMode
 import com.crameuiro.dormancy.power.PowerTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private const val SHIZUKU_REQUEST_CODE = 1001
 
@@ -201,6 +209,11 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(modifier = Modifier.height(24.dp))
             GithubCard()
+
+            Spacer(modifier = Modifier.height(24.dp))
+            SectionTitle(stringResource(R.string.diag_title))
+            DiagnosticCard()
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -252,6 +265,109 @@ private fun <T> ChipRow(
         }
     }
 }
+
+@Composable
+private fun DiagnosticCard() {
+    val context = LocalContext.current
+    val prefs = (context.applicationContext as App).prefs
+    val attempts by prefs.attempts.collectAsState()
+    val saverOn = remember(attempts) { PowerTool.isBatterySaverOn(context) }
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.diag_device),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = stringResource(if (saverOn) R.string.diag_on else R.string.diag_off),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            if (attempts.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.diag_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                attempts.forEach { attempt ->
+                    AttemptRow(attempt)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttemptRow(attempt: Attempt) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = attemptTime(attempt.at),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = triggerLabel(attempt.trigger),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(if (attempt.enable) R.string.diag_on else R.string.diag_off),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = when {
+                    !attempt.ok -> stringResource(R.string.diag_result_failed)
+                    attempt.reverted -> stringResource(R.string.diag_result_reverted)
+                    attempt.skipped -> stringResource(R.string.diag_result_skipped)
+                    else -> stringResource(R.string.diag_result_ok)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = when {
+                    !attempt.ok -> MaterialTheme.colorScheme.error
+                    attempt.reverted -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+        if (!attempt.error.isNullOrBlank()) {
+            Text(
+                text = attempt.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private val attemptTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+private fun attemptTime(at: Long): String =
+    Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(attemptTimeFormatter)
+
+@Composable
+private fun triggerLabel(trigger: Trigger): String = stringResource(
+    when (trigger) {
+        Trigger.BOOT -> R.string.diag_trigger_boot
+        Trigger.POWER -> R.string.diag_trigger_power
+        Trigger.SCREEN -> R.string.diag_trigger_screen
+        Trigger.TIME -> R.string.diag_trigger_time
+        Trigger.ALARM -> R.string.diag_trigger_alarm
+        Trigger.WATCHDOG -> R.string.diag_trigger_watchdog
+        Trigger.APP -> R.string.diag_trigger_app
+    }
+)
 
 @Composable
 private fun GithubCard() {
