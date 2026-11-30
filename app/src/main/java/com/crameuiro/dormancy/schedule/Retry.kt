@@ -20,7 +20,11 @@ object Retry {
     private const val ACTION_RETRY = "com.crameuiro.dormancy.action.RETRY"
     const val EXTRA_TRIGGER = "retry_trigger"
 
-    private val DELAYS_MS = longArrayOf(15_000L, 90_000L, 300_000L)
+    /**
+     * 开机后系统会自己把 low_power 归一化一次，写得太早会被覆盖，
+     * 所以第一次重试放到 45 秒后，再补两次。
+     */
+    private val DELAYS_MS = longArrayOf(45_000L, 120_000L, 300_000L)
     private const val BASE_REQUEST_CODE = 7100
 
     fun schedule(context: Context, trigger: Trigger) {
@@ -51,7 +55,7 @@ object Retry {
             .putExtra(EXTRA_TRIGGER, trigger.name)
         return PendingIntent.getBroadcast(
             context,
-            BASE_REQUEST_CODE + index,
+            BASE_REQUEST_CODE + trigger.ordinal * 10 + index,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

@@ -23,8 +23,8 @@ class ScheduleReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         Thread {
             try {
-                // 开机时 low_power 可能还是上次关机前的残留值，必须强制重新下发一次。
-                Sync.run(context, prefs, trigger, force = trigger == Trigger.BOOT)
+                // 解锁（USER_PRESENT）之后系统已经稳定，这时下发的值才留得住，所以顺手做一次复核。
+                Sync.run(context, prefs, trigger, verify = trigger == Trigger.SCREEN)
             } finally {
                 pendingResult.finish()
             }

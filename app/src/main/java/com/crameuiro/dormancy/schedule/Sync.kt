@@ -20,15 +20,11 @@ object Sync {
     /** 开启/关闭后等一会儿再读一次，确认没有被系统策略立刻改回去。 */
     private const val VERIFY_DELAY_MS = 8_000L
 
-    /** 强制重新下发时，先写反值、停一会儿再写目标值，让系统观察到一次真实的设置变化。 */
-    private const val FORCE_TOGGLE_DELAY_MS = 400L
-
     fun run(
         context: Context,
         prefs: Prefs,
         trigger: Trigger,
         verify: Boolean = false,
-        force: Boolean = false,
     ) {
         val state = prefs.state.value
         Scheduler.reschedule(context, state)
@@ -41,19 +37,11 @@ object Sync {
         val actual = raw == 1
 
         if (desired == actual) {
-            // 刚开机时这个值可能还是上次关机前残留的 1，而系统要等启动流程走完才真正应用。
-            // 这种“值说开着、其实没开”的情况不能相信：先写 0 制造一次变化，再写回 1。
-            if (!(force && desired)) {
-                if (state.appliedOn != desired) prefs.setAppliedOn(desired)
-                if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
-                return
-            }
-            val toggle = PowerTool.setBatterySaver(state.workMode, false)
-            if (toggle.isFailure) {
-                prefs.recordAttempt(failed(trigger, desired, raw, toggle.exceptionOrNull()))
-                return
-            }
-            runCatching { Thread.sleep(FORCE_TOGGLE_DELAY_MS) }
+            // 值已经是目标状态，不需要动。刚开机时这个值可能还是残留的 1，
+            // 那种情况下系统会在启动过程中自己把它清成 0，随后的重试或解锁会补上。
+            if (state.appliedOn != desired) prefs.setAppliedOn(desired)
+            if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
+            return
         }
 
         // 该关但省电模式是用户自己开的：保持不动。
