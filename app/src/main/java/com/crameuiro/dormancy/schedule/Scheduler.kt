@@ -1,0 +1,103 @@
+package com.crameuiro.dormancy.schedule
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import com.crameuiro.dormancy.data.AppState
+import java.time.DayOfWeek
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+object Scheduler {
+
+    const val ACTION_ENABLE = "com.crameuiro.dormancy.action.ENABLE"
+    const val ACTION_DISABLE = "com.crameuiro.dormancy.action.DISABLE"
+
+    fun isDayEnabled(days: Int, day: DayOfWeek): Boolean =
+        days and (1 shl (day.value - 1)) != 0
+
+    /**
+     * 某个时刻是否落在计划窗口内。跨零点时 [0:00, end) 这一段归属于前一天，
+     * 所以周末不开启时，周六 00:30 仍算在周五晚上的窗口里。
+     */
+    fun isInWindow(
+        startMinute: Int,
+        endMinute: Int,
+        days: Int,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Boolean {
+        if (startMinute == endMinute || days and AppState.ALL_DAYS == 0) return false
+        val current = now.hour * 60 + now.minute
+        val today = now.dayOfWeek
+        return if (startMinute < endMinute) {
+            isDayEnabled(days, today) && current >= startMinute && current < endMinute
+        } else {
+            when {
+                current >= startMinute -> isDayEnabled(days, today)
+                current < endMinute -> isDayEnabled(days, today.minus(1L))
+                else -> false
+            }
+        }
+    }
+
+    fun reschedule(context: Context, state: AppState) {
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        alarmManager.cancel(pendingIntent(context, ACTION_ENABLE, PendingIntent.FLAG_UPDATE_CURRENT))
+        alarmManager.cancel(pendingIntent(context, ACTION_DISABLE, PendingIntent.FLAG_UPDATE_CURRENT))
+        if (!state.scheduleEnabled) return
+        if (state.days and AppState.ALL_DAYS == 0) return
+        val now = LocalDateTime.now()
+        // 跨零点窗口的“关闭”落在开启日的次日，因此判断是否开启要看前一天。
+        val endAnchor = if (state.startMinute > state.endMinute) 1 else 0
+        nextOccurrence(state.startMinute, state.days, now, 0)
+            ?.let { scheduleAt(context, ACTION_ENABLE, it) }
+        nextOccurrence(state.endMinute, state.days, now, endAnchor)
+            ?.let { scheduleAt(context, ACTION_DISABLE, it) }
+    }
+
+    private fun nextOccurrence(
+        minuteOfDay: Int,
+        days: Int,
+        now: LocalDateTime,
+        anchorOffsetDays: Int,
+    ): LocalDateTime? {
+        val target = LocalTime.of(minuteOfDay / 60, minuteOfDay % 60)
+        var date = now.toLocalDate()
+        repeat(15) {
+            val candidate = LocalDateTime.of(date, target)
+            val anchor = date.minusDays(anchorOffsetDays.toLong()).dayOfWeek
+            if (candidate.isAfter(now.plusSeconds(5)) && isDayEnabled(days, anchor)) return candidate
+            date = date.plusDays(1)
+        }
+        return null
+    }
+
+    private fun scheduleAt(context: Context, action: String, at: LocalDateTime) {
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        val pendingIntent = pendingIntent(context, action, PendingIntent.FLAG_UPDATE_CURRENT)
+        val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        try {
+            if (exact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pendingIntent)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pendingIntent)
+            }
+        } catch (e: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pendingIntent)
+        }
+    }
+
+    private fun pendingIntent(context: Context, action: String, extraFlags: Int): PendingIntent {
+        val intent = Intent(context, ScheduleReceiver::class.java).setAction(action)
+        return PendingIntent.getBroadcast(
+            context,
+            action.hashCode(),
+            intent,
+            extraFlags or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+}
