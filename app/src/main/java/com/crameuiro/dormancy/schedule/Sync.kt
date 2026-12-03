@@ -53,7 +53,9 @@ object Sync {
         val actual = raw == 1
         DiagLog.append(
             context,
-            tag + " want=" + flag(desired) + " low_power=" + raw + " sticky=" + PowerTool.stickyRaw(context)
+            tag + " want=" + flag(desired) + " low_power=" + raw +
+                " sticky=" + PowerTool.stickyRaw(context) +
+                " exact=" + Scheduler.canScheduleExact(context)
         )
 
         if (desired == actual) {
@@ -72,12 +74,14 @@ object Sync {
         }
 
         val startedAt = System.currentTimeMillis()
-        val result = PowerTool.setBatterySaver(state.workMode, desired)
+        val result = PowerTool.applyBatterySaver(context, state.workMode, desired)
         val cost = System.currentTimeMillis() - startedAt
         val error = result.exceptionOrNull()
         if (error != null) {
             DiagLog.append(context, tag + " put " + value(desired) + " failed in " + cost + "ms: " + error.message)
             prefs.recordAttempt(failed(trigger, desired, raw, error))
+            // 失败大多是开机早期 su 还没就绪，排一小段守护自动补写，不用等用户打开应用。
+            Guard.arm(context, Guard.SHORT_WINDOW_MS)
             return
         }
         prefs.setAppliedOn(desired)
@@ -92,6 +96,7 @@ object Sync {
                 context,
                 tag + " verify low_power=" + after + if (reverted) " (reverted)" else ""
             )
+            if (reverted) Guard.arm(context, Guard.SHORT_WINDOW_MS)
         }
         prefs.recordAttempt(
             Attempt(

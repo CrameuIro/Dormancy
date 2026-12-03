@@ -45,13 +45,17 @@ object Guard {
             .putInt(KEY_STABLE, 0)
             .apply()
         scheduleTick(context, FIRST_DELAY_MS)
-        DiagLog.append(context, "guard armed for " + windowMs / 60_000 + " min")
+        DiagLog.append(
+            context,
+            "guard armed for " + windowMs / 60_000 + " min exact=" + Scheduler.canScheduleExact(context)
+        )
     }
 
     fun tick(context: Context, appPrefs: Prefs) {
         val sp = prefs(context)
         val until = sp.getLong(KEY_UNTIL, 0L)
         val now = System.currentTimeMillis()
+        DiagLog.append(context, "guard tick entered")
         if (until <= 0L) {
             DiagLog.append(context, "guard tick ignored: not armed")
             return

@@ -187,7 +187,7 @@ fun MainScreen(onOpenSettings: () -> Unit) {
             val newState = prefs.state.value
             Scheduler.reschedule(context, newState)
             if (Scheduler.isInWindow(newState.startMinute, newState.endMinute, newState.days)) {
-                val applied = withContext(Dispatchers.IO) { PowerTool.setBatterySaver(mode, true) }
+                val applied = withContext(Dispatchers.IO) { PowerTool.applyBatterySaver(context, mode, true) }
                 if (applied.isSuccess) prefs.setAppliedOn(true)
             }
             requestExactAlarmPermission(context) { intent -> exactAlarmLauncher.launch(intent) }
@@ -332,7 +332,7 @@ private fun setSaverBlocking(context: Context, prefs: Prefs, enable: Boolean): B
     }
     for (mode in candidates) {
         if (!PowerTool.isModeUsable(context, mode)) continue
-        if (PowerTool.setBatterySaver(mode, enable).isSuccess) return true
+        if (PowerTool.applyBatterySaver(context, mode, enable).isSuccess) return true
     }
     return false
 }

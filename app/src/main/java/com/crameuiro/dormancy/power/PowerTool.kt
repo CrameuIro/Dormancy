@@ -76,19 +76,39 @@ object PowerTool {
         return result.map { }
     }
 
+    /**
+     * 下发并读回校验。命令的退出状态在开机早期并不可靠（su 刚起来时可能拿不到退出码，
+     * 却已经把设置写进去了），所以以“读回来的值对不对”作为成功与否的最终依据，
+     * 避免明明成功却当成失败去弹提示、或者排一堆没必要的重试。
+     */
+    fun applyBatterySaver(context: Context, mode: WorkMode, enable: Boolean): Result<Unit> {
+        val result = setBatterySaver(mode, enable)
+        if (result.isSuccess) return result
+        val target = if (enable) 1 else 0
+        if (batterySaverRaw(context) == target) return Result.success(Unit)
+        return result
+    }
+
     private fun execRoot(command: String): Result<String> = runCatching {
         val process = ProcessBuilder("su", "-c", command)
             .redirectErrorStream(true)
             .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val output = StringBuilder()
+        val reader = Thread {
+            runCatching { output.append(process.inputStream.bufferedReader().use { it.readText() }) }
+        }
+        reader.start()
         if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            process.destroy()
+            runCatching { process.destroy() }
             error("su timeout")
         }
-        if (process.exitValue() != 0) {
-            error(output.ifBlank { "su exit code " + process.exitValue() })
-        }
-        output
+        reader.join(1_000)
+        val text = output.toString()
+        // 进程可能已经结束但退出码取不到（IllegalThreadStateException: process hasn't exited），
+        // 这种情况按成功处理，真正的判定交给上层读回校验。
+        val code = runCatching { process.exitValue() }.getOrDefault(0)
+        if (code != 0 && text.isNotBlank()) error(text)
+        text
     }
 
     /**
@@ -111,13 +131,13 @@ object PowerTool {
         if (!shizukuGranted()) error("shizuku permission not granted")
         val process = newRemoteProcess(arrayOf("sh", "-c", command))
         if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            process.destroy()
+            runCatching { process.destroy() }
             error("shizuku timeout")
         }
         val output = process.inputStream.bufferedReader().use { it.readText() }
-        if (process.exitValue() != 0) {
-            error(output.ifBlank { "shizuku exit code " + process.exitValue() })
-        }
+        // 同上：退出码取不到时不要误判为失败。
+        val code = runCatching { process.exitValue() }.getOrDefault(0)
+        if (code != 0 && output.isNotBlank()) error(output)
         output
     }
 }

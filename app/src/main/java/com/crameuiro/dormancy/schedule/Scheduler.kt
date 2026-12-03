@@ -50,6 +50,12 @@ object Scheduler {
         }
     }
 
+    /** Android 12+ 需要“闹钟与提醒”权限才能排精确闹钟；没有时只能退化为非精确。 */
+    fun canScheduleExact(context: Context): Boolean {
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+    }
+
     fun reschedule(context: Context, state: AppState) {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
         alarmManager.cancel(pendingIntent(context, ACTION_ENABLE, PendingIntent.FLAG_UPDATE_CURRENT))
@@ -71,7 +77,11 @@ object Scheduler {
                 scheduleAt(context, ACTION_DISABLE, it)
             }
         }
-        DiagLog.append(context, "plan enable=" + short(enableAt) + " disable=" + short(disableAt))
+        DiagLog.append(
+            context,
+            "plan enable=" + short(enableAt) + " disable=" + short(disableAt) +
+                " exact=" + canScheduleExact(context)
+        )
     }
 
     private fun short(at: LocalDateTime?): String =
@@ -99,6 +109,7 @@ object Scheduler {
         val pendingIntent = pendingIntent(context, action, PendingIntent.FLAG_UPDATE_CURRENT)
         val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        DiagLog.append(context, "alarm " + action.substringAfterLast('.') + " at " + short(at) + " exact=" + exact)
         try {
             if (exact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pendingIntent)
