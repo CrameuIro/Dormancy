@@ -1,10 +1,8 @@
 package com.crameuiro.dormancy.ui
 
-import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -12,7 +10,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,21 +93,18 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     // 用 ActivityResult 启动系统权限页，避免在后台线程里调 startActivity 造成返回后界面状态异常。
-    // 电池优化豁免必须在精确闹钟页返回之后再询问，否则两个系统页面会互相打断。
-    var pendingBatteryRequest by remember { mutableStateOf(false) }
     val batteryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
-    val notificationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
     val exactAlarmLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (pendingBatteryRequest) {
-            pendingBatteryRequest = false
-            requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
-        }
+    ) { }
+
+    // 电池优化豁免属于装好之后的一次性设置，第一次进入应用就问，不等到开开关才弹。
+    LaunchedEffect(Unit) {
+        if (prefs.batteryPromptShown()) return@LaunchedEffect
+        prefs.markBatteryPromptShown()
+        requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
     }
 
     var pickerStage by remember { mutableStateOf(PickerStage.NONE) }
@@ -211,17 +206,7 @@ fun MainScreen(onOpenSettings: () -> Unit) {
                 val applied = withContext(Dispatchers.IO) { PowerTool.applyBatterySaver(context, mode, true) }
                 if (applied.isSuccess) prefs.setAppliedOn(true)
             }
-            requestNotificationPermission(context) { permission ->
-                notificationLauncher.launch(permission)
-            }
-            val opened = requestExactAlarmPermission(context) { intent ->
-                exactAlarmLauncher.launch(intent)
-            }
-            if (opened) {
-                pendingBatteryRequest = true
-            } else {
-                requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
-            }
+            requestExactAlarmPermission(context) { intent -> exactAlarmLauncher.launch(intent) }
         }
     }
 
@@ -502,21 +487,6 @@ private fun requestExactAlarmPermission(context: Context, launch: (Intent) -> Un
     } catch (t: Throwable) {
         // 部分 ROM 没有这个设置页，忽略即可，Scheduler 会退化为非精确闹钟。
         false
-    }
-}
-
-/** 常驻服务要发通知，Android 13 起需要用户同意，否则通知栏里看不到那条常驻提示。 */
-private fun requestNotificationPermission(context: Context, launch: (String) -> Unit) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    val granted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS
-    ) == PackageManager.PERMISSION_GRANTED
-    if (granted) return
-    try {
-        launch(Manifest.permission.POST_NOTIFICATIONS)
-    } catch (t: Throwable) {
-        // 忽略：没有通知权限时服务仍然能跑，只是通知栏不显示。
     }
 }
 

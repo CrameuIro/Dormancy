@@ -161,6 +161,13 @@ class Prefs(context: Context) {
 
     fun setAppliedOn(value: Boolean?) = update { it.copy(appliedOn = value) }
 
+    /** 电池优化豁免只在第一次进入应用时问一次，问过就不再打扰。 */
+    fun batteryPromptShown(): Boolean = sp.getBoolean(KEY_BATTERY_PROMPT, false)
+
+    fun markBatteryPromptShown() {
+        sp.edit().putBoolean(KEY_BATTERY_PROMPT, true).apply()
+    }
+
     private fun update(block: (AppState) -> AppState) {
         val next = block(_state.value)
         sp.edit()
@@ -195,6 +202,7 @@ class Prefs(context: Context) {
         private const val KEY_DAYS = "days"
         private const val KEY_APPLIED = "applied_on"
         private const val KEY_ATTEMPTS = "attempts"
+        private const val KEY_BATTERY_PROMPT = "battery_prompt_shown"
         private const val MAX_ATTEMPTS = 6
         private const val APPLIED_UNKNOWN = -1
         private const val APPLIED_OFF = 0

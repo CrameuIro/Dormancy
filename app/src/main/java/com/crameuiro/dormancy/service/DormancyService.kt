@@ -143,24 +143,47 @@ class DormancyService : Service() {
             .build()
     }
 
+    /**
+     * 前台服务在系统层面必须挂一个通知，但用户不希望被打扰：
+     * 用 IMPORTANCE_NONE 建通道，通知不会出现在通知栏；Android 13 起我们也不再申请通知权限，
+     * 系统只会把服务列在“正在运行”的任务里，不会弹任何东西。
+     */
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.service_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                setShowBadge(false)
-                description = getString(R.string.service_text)
+        runCatching {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.service_channel_name),
+                    NotificationManager.IMPORTANCE_NONE
+                ).apply {
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    description = getString(R.string.service_text)
+                }
+            )
+        }.onFailure {
+            // 个别 ROM 不接受 NONE，退到 MIN：仍然折叠在最底部，不发声、不亮屏。
+            runCatching {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        getString(R.string.service_channel_name),
+                        NotificationManager.IMPORTANCE_MIN
+                    ).apply { setShowBadge(false) }
+                )
             }
-        )
+        }
     }
 
     companion object {
-        private const val CHANNEL_ID = "dormancy-service"
+        // 通道一旦创建，重要级别就改不了；换一个 id，顺便把 1.3 留下的可见通道删掉。
+        private const val CHANNEL_ID = "dormancy-service-silent"
+        private const val LEGACY_CHANNEL_ID = "dormancy-service"
         private const val NOTIFICATION_ID = 1001
         private const val ACTIVE_INTERVAL_MS = 60_000L
         private const val IDLE_INTERVAL_MS = 5 * 60_000L
