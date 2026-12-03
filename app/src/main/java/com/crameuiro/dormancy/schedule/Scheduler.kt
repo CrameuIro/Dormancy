@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.crameuiro.dormancy.data.AppState
+import com.crameuiro.dormancy.data.DiagLog
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 object Scheduler {
 
@@ -52,18 +54,28 @@ object Scheduler {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
         alarmManager.cancel(pendingIntent(context, ACTION_ENABLE, PendingIntent.FLAG_UPDATE_CURRENT))
         alarmManager.cancel(pendingIntent(context, ACTION_DISABLE, PendingIntent.FLAG_UPDATE_CURRENT))
-        if (!state.scheduleEnabled) return
-        if (state.days and AppState.ALL_DAYS == 0) return
+        if (!state.scheduleEnabled || state.days and AppState.ALL_DAYS == 0) {
+            DiagLog.append(context, "plan none")
+            return
+        }
         val now = LocalDateTime.now()
         // 跨零点窗口的“关闭”落在开启日的次日，因此判断是否开启要看前一天。
         val endAnchor = if (state.startMinute > state.endMinute) 1 else 0
-        nextOccurrence(state.startMinute, state.days, now, 0)
-            ?.let { scheduleAt(context, ACTION_ENABLE, it) }
+        val enableAt = nextOccurrence(state.startMinute, state.days, now, 0)
+        enableAt?.let { scheduleAt(context, ACTION_ENABLE, it) }
         // 全天 / 始终没有关闭时刻，不排关闭闹钟。
-        if (isAllDay(state.startMinute, state.endMinute)) return
-        nextOccurrence(state.endMinute, state.days, now, endAnchor)
-            ?.let { scheduleAt(context, ACTION_DISABLE, it) }
+        val disableAt = if (isAllDay(state.startMinute, state.endMinute)) {
+            null
+        } else {
+            nextOccurrence(state.endMinute, state.days, now, endAnchor)?.also {
+                scheduleAt(context, ACTION_DISABLE, it)
+            }
+        }
+        DiagLog.append(context, "plan enable=" + short(enableAt) + " disable=" + short(disableAt))
     }
+
+    private fun short(at: LocalDateTime?): String =
+        at?.format(DateTimeFormatter.ofPattern("MM-dd HH:mm")) ?: "none"
 
     private fun nextOccurrence(
         minuteOfDay: Int,

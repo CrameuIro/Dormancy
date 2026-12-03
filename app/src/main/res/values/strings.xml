@@ -50,20 +50,10 @@
     <string name="action_back">Back</string>
     <string name="github_url" translatable="false">https://github.com/CrameuIro/Dormancy</string>
 
-    <string name="diag_title">Diagnostics</string>
-    <string name="diag_device">Battery saver now</string>
-    <string name="diag_on">On</string>
-    <string name="diag_off">Off</string>
-    <string name="diag_empty">No switch attempts recorded yet.</string>
-    <string name="diag_result_ok">OK</string>
-    <string name="diag_result_failed">Failed</string>
-    <string name="diag_result_skipped">No change needed</string>
-    <string name="diag_result_reverted">Turned off by system</string>
-    <string name="diag_trigger_boot">Boot</string>
-    <string name="diag_trigger_power">Power</string>
-    <string name="diag_trigger_screen">Screen</string>
-    <string name="diag_trigger_time">Time change</string>
-    <string name="diag_trigger_alarm">Alarm</string>
-    <string name="diag_trigger_watchdog">Watchdog</string>
-    <string name="diag_trigger_app">App open</string>
+    <string name="settings_version">Dormancy %1$s</string>
+    <string name="diag_log_title">Log</string>
+    <string name="diag_log_empty">Nothing logged yet.</string>
+    <string name="diag_log_copy">Copy</string>
+    <string name="diag_log_copied">Log copied</string>
+    <string name="action_close">Close</string>
 </resources>

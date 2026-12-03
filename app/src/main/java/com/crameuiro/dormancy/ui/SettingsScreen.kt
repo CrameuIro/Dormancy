@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -29,19 +31,27 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.crameuiro.dormancy.App
 import com.crameuiro.dormancy.R
+import com.crameuiro.dormancy.data.DiagLog
 import com.crameuiro.dormancy.data.LanguageMode
 import com.crameuiro.dormancy.data.ThemeMode
 import com.crameuiro.dormancy.data.WorkMode
@@ -201,8 +211,97 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(modifier = Modifier.height(24.dp))
             GithubCard()
+
+            Spacer(modifier = Modifier.height(8.dp))
+            VersionFooter()
         }
     }
+}
+
+/**
+ * 版本号。连点 5 次打开本地运行日志——日志是排查“闹钟到底响没响”的唯一手段，
+ * 普通用户用不到，所以藏在这里，不占一个设置项。
+ */
+@Composable
+private fun VersionFooter() {
+    val context = LocalContext.current
+    val version = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+        }.getOrDefault("")
+    }
+    var taps by remember { mutableIntStateOf(0) }
+    var showLog by remember { mutableStateOf(false) }
+
+    Text(
+        text = stringResource(R.string.settings_version, version),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                taps += 1
+                if (taps >= 5) {
+                    taps = 0
+                    showLog = true
+                }
+            }
+            .padding(vertical = 24.dp)
+    )
+
+    if (showLog) {
+        LogDialog(onDismiss = { showLog = false })
+    }
+}
+
+@Composable
+private fun LogDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val log = remember { DiagLog.read(context) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.diag_log_title)) },
+        text = {
+            if (log.isBlank()) {
+                Text(
+                    text = stringResource(R.string.diag_log_empty),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = log,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Dormancy log", log.ifBlank { "-" })
+                    )
+                    toast(context, R.string.diag_log_copied)
+                }
+            ) {
+                Text(stringResource(R.string.diag_log_copy))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close))
+            }
+        }
+    )
 }
 
 private fun toast(context: android.content.Context, resId: Int) {

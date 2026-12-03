@@ -56,6 +56,16 @@ object PowerTool {
         -1
     }
 
+    /**
+     * 系统把“用户自己开关过省电模式”持久化在 low_power_sticky 里，开机后 BatterySaverController
+     * 会参考它决定 low_power 的初值。只用于日志，方便判断是谁把值改回去的。
+     */
+    fun stickyRaw(context: Context): Int = try {
+        Settings.Global.getInt(context.contentResolver, "low_power_sticky", -1)
+    } catch (t: Throwable) {
+        -1
+    }
+
     fun setBatterySaver(mode: WorkMode, enable: Boolean): Result<Unit> {
         val command = "settings put global low_power " + if (enable) "1" else "0"
         val result = when (mode) {

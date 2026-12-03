@@ -54,6 +54,10 @@
             android:name=".schedule.RetryReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".schedule.GuardReceiver"
+            android:exported="false" />
+
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
