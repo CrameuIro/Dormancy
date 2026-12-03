@@ -13,8 +13,10 @@ The code of this project is partially written with DeepSeek.
 - Material You with dynamic color
 - Themes: follow system, light, dark
 - Languages: follow system, Simplified Chinese, Traditional Chinese, English
+- All day and Always schedule states
 - Schedule survives reboot, time and time zone changes
-- 15-minute background check that restores a missed switch
+- Foreground service keeps the switch in sync even when the system drops broadcasts
+- No notification and no notification permission: the service notification stays hidden
 
 ## Supported devices
 
@@ -25,9 +27,11 @@ The code of this project is partially written with DeepSeek.
 ## Usage
 
 1. Install the APK and open Dormancy.
-2. Open Settings, pick a working mode.
-3. Turn on "Scheduled battery saver".
-4. Tap "Schedule" to set the start time, the end time and the weekdays.
+2. On the first launch, allow the battery optimization exemption and "Alarms & reminders"
+   when the app opens the two system pages.
+3. Open Settings and pick a working mode.
+4. Turn on "Scheduled battery saver".
+5. Tap "Schedule" to set the start time, the end time and the weekdays.
 
 ## Build
 
@@ -54,9 +58,10 @@ Modules:
 | Package | Content |
 | --- | --- |
 | `ui` | Compose screens, time picker and weekday dialogs |
-| `schedule` | AlarmManager scheduling, boot receiver, WorkManager watchdog |
+| `schedule` | AlarmManager scheduling, receivers, retry chain, boot guard |
+| `service` | Foreground service that keeps the battery saver state in sync |
 | `power` | Battery saver switch through Shizuku or su |
-| `data` | Preferences and per-app locale override |
+| `data` | Preferences, diagnostic log and per-app locale override |
 
 ## Permissions
 
@@ -64,8 +69,15 @@ Modules:
 | --- | --- |
 | `RECEIVE_BOOT_COMPLETED` | Restore the schedule after reboot |
 | `SCHEDULE_EXACT_ALARM` | Switch at the exact minute |
+| `USE_EXACT_ALARM` | Keep the switch exact on Android 13+ |
 | `WAKE_LOCK` | Run the switch while the device sleeps |
+| `FOREGROUND_SERVICE` | Keep the schedule in sync in the background |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | Declare the type of that service on Android 14+ |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Ask for the battery optimization exemption |
 | `moe.shizuku.manager.permission.API_V23` | Shizuku access |
+
+`POST_NOTIFICATIONS` is not requested: the foreground service notification is created on a
+silent channel with importance none, so it never shows up in the shade.
 
 ## Credits
 

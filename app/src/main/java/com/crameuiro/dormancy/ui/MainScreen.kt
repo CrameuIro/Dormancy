@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.crameuiro.dormancy.App
 import com.crameuiro.dormancy.R
 import com.crameuiro.dormancy.data.AppState
+import com.crameuiro.dormancy.data.DiagLog
 import com.crameuiro.dormancy.data.Prefs
 import com.crameuiro.dormancy.data.Trigger
 import com.crameuiro.dormancy.data.WorkMode
@@ -93,18 +94,24 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     // 用 ActivityResult 启动系统权限页，避免在后台线程里调 startActivity 造成返回后界面状态异常。
-    val batteryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { }
     val exactAlarmLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        // 电池优化页返回后再问“闹钟与提醒”，两个系统页面不会互相打断。
+        requestExactAlarmPermission(context) { intent -> exactAlarmLauncher.launch(intent) }
+    }
 
-    // 电池优化豁免属于装好之后的一次性设置，第一次进入应用就问，不等到开开关才弹。
+    // 这两项都是装好之后的一次性设置，第一次进入应用就问完，不等到开开关才弹。
     LaunchedEffect(Unit) {
         if (prefs.batteryPromptShown()) return@LaunchedEffect
         prefs.markBatteryPromptShown()
-        requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
+        val opened = requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
+        if (!opened) {
+            requestExactAlarmPermission(context) { intent -> exactAlarmLauncher.launch(intent) }
+        }
     }
 
     var pickerStage by remember { mutableStateOf(PickerStage.NONE) }
@@ -131,7 +138,11 @@ fun MainScreen(onOpenSettings: () -> Unit) {
             if (ok) {
                 prefs.setAppliedOn(false)
             } else {
-                Toast.makeText(context, R.string.toast_need_work_mode, Toast.LENGTH_SHORT).show()
+                val usable = withContext(Dispatchers.IO) { anyModeUsable(context) }
+                if (!usable) {
+                    DiagLog.append(context, "turn off: no usable work mode")
+                    Toast.makeText(context, R.string.toast_need_work_mode, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -149,12 +160,23 @@ fun MainScreen(onOpenSettings: () -> Unit) {
         Scheduler.reschedule(context, current)
         if (!current.scheduleEnabled || current.workMode == WorkMode.NONE) return
         if (Scheduler.isInWindow(current.startMinute, current.endMinute, current.days)) {
+            // 设备本来就在省电模式里就不再执行一次 su：多一次没必要的写入既慢，
+            // 也容易在个别机型上拿到一个假失败，然后弹出与事实不符的提示。
+            if (PowerTool.isBatterySaverOn(context)) {
+                prefs.setAppliedOn(true)
+                return
+            }
             scope.launch {
                 val ok = withContext(Dispatchers.IO) { setSaverBlocking(context, prefs, true) }
                 if (ok) {
                     prefs.setAppliedOn(true)
                 } else {
-                    Toast.makeText(context, R.string.toast_need_work_mode, Toast.LENGTH_SHORT).show()
+                    // 只有“一个可用身份都没有”才需要用户动手；其它失败交给常驻服务下一轮补救。
+                    val usable = withContext(Dispatchers.IO) { anyModeUsable(context) }
+                    if (!usable) {
+                        DiagLog.append(context, "apply change: no usable work mode")
+                        Toast.makeText(context, R.string.toast_need_work_mode, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         } else if (PowerTool.isBatterySaverOn(context)) {
@@ -206,7 +228,6 @@ fun MainScreen(onOpenSettings: () -> Unit) {
                 val applied = withContext(Dispatchers.IO) { PowerTool.applyBatterySaver(context, mode, true) }
                 if (applied.isSuccess) prefs.setAppliedOn(true)
             }
-            requestExactAlarmPermission(context) { intent -> exactAlarmLauncher.launch(intent) }
         }
     }
 
@@ -338,17 +359,32 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     }
 }
 
-/** 按“已选工作方式 → root → Shizuku”的顺序找一个能用的身份执行切换。 */
-private fun setSaverBlocking(context: Context, prefs: Prefs, enable: Boolean): Boolean {
+/** 候选身份：已选的工作方式优先，其次 root，最后 Shizuku。 */
+private fun candidates(prefs: Prefs): List<WorkMode> {
     val saved = prefs.state.value.workMode
-    val candidates = if (saved != WorkMode.NONE) {
+    return if (saved != WorkMode.NONE) {
         listOf(saved, WorkMode.ROOT, WorkMode.SHIZUKU)
     } else {
         listOf(WorkMode.ROOT, WorkMode.SHIZUKU)
     }
-    for (mode in candidates) {
-        if (!PowerTool.isModeUsable(context, mode)) continue
-        if (PowerTool.applyBatterySaver(context, mode, enable).isSuccess) return true
+}
+
+/** 是否至少有一个身份真的能用；读它要执行 su，必须放在 IO 线程。 */
+private fun anyModeUsable(context: Context): Boolean {
+    val app = context.applicationContext as? App ?: return false
+    return candidates(app.prefs).any { PowerTool.isModeUsable(context, it) }
+}
+
+/** 按“已选工作方式 → root → Shizuku”的顺序找一个能用的身份执行切换。 */
+private fun setSaverBlocking(context: Context, prefs: Prefs, enable: Boolean): Boolean {
+    for (mode in candidates(prefs)) {
+        if (!PowerTool.isModeUsable(context, mode)) {
+            DiagLog.append(context, "toggle $mode: not usable")
+            continue
+        }
+        val result = PowerTool.applyBatterySaver(context, mode, enable)
+        if (result.isSuccess) return true
+        DiagLog.append(context, "toggle $mode failed: " + result.exceptionOrNull()?.message)
     }
     return false
 }
@@ -490,19 +526,21 @@ private fun requestExactAlarmPermission(context: Context, launch: (Intent) -> Un
     }
 }
 
-/** 请求电池优化豁免，避免系统在打盹时把常驻服务和闹钟一起掐掉。 */
-private fun requestBatteryExemption(context: Context, launch: (Intent) -> Unit) {
-    val powerManager = context.getSystemService(PowerManager::class.java) ?: return
-    if (powerManager.isIgnoringBatteryOptimizations(context.packageName)) return
-    try {
+/** 请求电池优化豁免，避免系统在打盹时把常驻服务和闹钟一起掐掉。返回是否真的打开了系统页面。 */
+private fun requestBatteryExemption(context: Context, launch: (Intent) -> Unit): Boolean {
+    val powerManager = context.getSystemService(PowerManager::class.java) ?: return false
+    if (powerManager.isIgnoringBatteryOptimizations(context.packageName)) return false
+    return try {
         launch(
             Intent(
                 Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                 Uri.parse("package:" + context.packageName)
             )
         )
+        true
     } catch (t: Throwable) {
         // 部分 ROM 没有这个页面。
+        false
     }
 }
 
