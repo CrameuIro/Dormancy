@@ -4,7 +4,7 @@
 
 Add a scheduled battery saver feature to AOSP-like ROMs.
 
-The code of this project is partially written with DeepSeek.
+Note: Code implementation and documentation for this project were completed by DeepSeek.
 
 ## Features
 
