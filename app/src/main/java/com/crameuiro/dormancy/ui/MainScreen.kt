@@ -1,14 +1,18 @@
 package com.crameuiro.dormancy.ui
 
+import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +70,7 @@ import com.crameuiro.dormancy.data.WorkMode
 import com.crameuiro.dormancy.power.PowerTool
 import com.crameuiro.dormancy.schedule.Scheduler
 import com.crameuiro.dormancy.schedule.Sync
+import com.crameuiro.dormancy.service.DormancyService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,9 +95,22 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     // 用 ActivityResult 启动系统权限页，避免在后台线程里调 startActivity 造成返回后界面状态异常。
-    val exactAlarmLauncher = rememberLauncherForActivityResult(
+    // 电池优化豁免必须在精确闹钟页返回之后再询问，否则两个系统页面会互相打断。
+    var pendingBatteryRequest by remember { mutableStateOf(false) }
+    val batteryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    val exactAlarmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (pendingBatteryRequest) {
+            pendingBatteryRequest = false
+            requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
+        }
+    }
 
     var pickerStage by remember { mutableStateOf(PickerStage.NONE) }
     var draft by remember { mutableStateOf<ScheduleDraft?>(null) }
@@ -126,6 +144,7 @@ fun MainScreen(onOpenSettings: () -> Unit) {
     fun disableSchedule(alsoDisableSaver: Boolean) {
         prefs.setScheduleEnabled(false)
         Scheduler.reschedule(context, prefs.state.value)
+        DormancyService.ensure(context)
         if (alsoDisableSaver) turnOffSaver()
     }
 
@@ -184,13 +203,25 @@ fun MainScreen(onOpenSettings: () -> Unit) {
                 return@launch
             }
             prefs.setScheduleEnabled(true)
+            // 开启后立刻让常驻服务起来，之后即使广播和闹钟被系统吞掉也有兜底。
+            DormancyService.ensure(context)
             val newState = prefs.state.value
             Scheduler.reschedule(context, newState)
             if (Scheduler.isInWindow(newState.startMinute, newState.endMinute, newState.days)) {
                 val applied = withContext(Dispatchers.IO) { PowerTool.applyBatterySaver(context, mode, true) }
                 if (applied.isSuccess) prefs.setAppliedOn(true)
             }
-            requestExactAlarmPermission(context) { intent -> exactAlarmLauncher.launch(intent) }
+            requestNotificationPermission(context) { permission ->
+                notificationLauncher.launch(permission)
+            }
+            val opened = requestExactAlarmPermission(context) { intent ->
+                exactAlarmLauncher.launch(intent)
+            }
+            if (opened) {
+                pendingBatteryRequest = true
+            } else {
+                requestBatteryExemption(context) { intent -> batteryLauncher.launch(intent) }
+            }
         }
     }
 
@@ -454,11 +485,12 @@ private fun daysLabel(startMinute: Int, endMinute: Int, days: Int): String? {
         .joinToString(", ") { dayName(it) }
 }
 
-private fun requestExactAlarmPermission(context: Context, launch: (Intent) -> Unit) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-    if (alarmManager.canScheduleExactAlarms()) return
-    try {
+/** 返回是否真的打开了系统页面，调用方据此把后续的权限询问排到返回之后。 */
+private fun requestExactAlarmPermission(context: Context, launch: (Intent) -> Unit): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
+    if (alarmManager.canScheduleExactAlarms()) return false
+    return try {
         launch(
             Intent(
                 Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
@@ -466,8 +498,41 @@ private fun requestExactAlarmPermission(context: Context, launch: (Intent) -> Un
             )
         )
         Toast.makeText(context, R.string.toast_exact_alarm, Toast.LENGTH_LONG).show()
+        true
     } catch (t: Throwable) {
         // 部分 ROM 没有这个设置页，忽略即可，Scheduler 会退化为非精确闹钟。
+        false
+    }
+}
+
+/** 常驻服务要发通知，Android 13 起需要用户同意，否则通知栏里看不到那条常驻提示。 */
+private fun requestNotificationPermission(context: Context, launch: (String) -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val granted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+    if (granted) return
+    try {
+        launch(Manifest.permission.POST_NOTIFICATIONS)
+    } catch (t: Throwable) {
+        // 忽略：没有通知权限时服务仍然能跑，只是通知栏不显示。
+    }
+}
+
+/** 请求电池优化豁免，避免系统在打盹时把常驻服务和闹钟一起掐掉。 */
+private fun requestBatteryExemption(context: Context, launch: (Intent) -> Unit) {
+    val powerManager = context.getSystemService(PowerManager::class.java) ?: return
+    if (powerManager.isIgnoringBatteryOptimizations(context.packageName)) return
+    try {
+        launch(
+            Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + context.packageName)
+            )
+        )
+    } catch (t: Throwable) {
+        // 部分 ROM 没有这个页面。
     }
 }
 

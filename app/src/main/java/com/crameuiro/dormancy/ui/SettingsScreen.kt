@@ -56,6 +56,7 @@ import com.crameuiro.dormancy.data.LanguageMode
 import com.crameuiro.dormancy.data.ThemeMode
 import com.crameuiro.dormancy.data.WorkMode
 import com.crameuiro.dormancy.power.PowerTool
+import com.crameuiro.dormancy.service.DormancyService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,13 +72,19 @@ fun SettingsScreen(onBack: () -> Unit) {
     val state by prefs.state.collectAsState()
     val scope = rememberCoroutineScope()
 
+    fun setMode(mode: WorkMode) {
+        prefs.setWorkMode(mode)
+        // 工作方式一变，常驻服务该不该跑也跟着变：NONE 时停掉，其他时候起来。
+        DormancyService.ensure(context)
+    }
+
     // Shizuku 授权回调：只有真正授权成功才把工作方式切换过去。
     DisposableEffect(Unit) {
         val listener = object : Shizuku.OnRequestPermissionResultListener {
             override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
                 if (requestCode != SHIZUKU_REQUEST_CODE) return
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    prefs.setWorkMode(WorkMode.SHIZUKU)
+                    setMode(WorkMode.SHIZUKU)
                 } else {
                     toast(context, R.string.toast_shizuku_denied)
                 }
@@ -107,7 +114,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             return
         }
         if (PowerTool.shizukuGranted()) {
-            prefs.setWorkMode(WorkMode.SHIZUKU)
+            setMode(WorkMode.SHIZUKU)
             return
         }
         try {
@@ -121,7 +128,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         scope.launch {
             val usable = withContext(Dispatchers.IO) { PowerTool.rootUsable() }
             if (usable) {
-                prefs.setWorkMode(WorkMode.ROOT)
+                setMode(WorkMode.ROOT)
             } else {
                 toast(context, R.string.toast_root_denied)
             }
@@ -160,7 +167,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 selected = state.workMode,
                 onSelect = { mode ->
                     when (mode) {
-                        WorkMode.NONE -> prefs.setWorkMode(WorkMode.NONE)
+                        WorkMode.NONE -> setMode(WorkMode.NONE)
                         WorkMode.SHIZUKU -> pickShizuku()
                         WorkMode.ROOT -> pickRoot()
                     }

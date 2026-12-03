@@ -51,4 +51,6 @@
     <string name="diag_log_copy">複製</string>
     <string name="diag_log_copied">日誌已複製</string>
     <string name="action_close">關閉</string>
+    <string name="service_channel_name">定時服務</string>
+    <string name="service_text">正在監控定時</string>
 </resources>

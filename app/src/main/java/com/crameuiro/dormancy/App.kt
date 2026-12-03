@@ -5,6 +5,7 @@ import android.content.Context
 import com.crameuiro.dormancy.data.LocaleHelper
 import com.crameuiro.dormancy.data.Prefs
 import com.crameuiro.dormancy.schedule.Watchdog
+import com.crameuiro.dormancy.service.DormancyService
 
 class App : Application() {
 
@@ -19,5 +20,6 @@ class App : Application() {
         super.onCreate()
         prefs = Prefs(this)
         Watchdog.ensure(this)
+        DormancyService.ensure(this)
     }
 }

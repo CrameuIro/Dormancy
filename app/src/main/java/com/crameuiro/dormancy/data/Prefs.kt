@@ -11,7 +11,7 @@ import org.json.JSONObject
 enum class WorkMode { NONE, SHIZUKU, ROOT }
 
 /** 触发一次状态对齐的来源，用于诊断展示。 */
-enum class Trigger { BOOT, POWER, SCREEN, TIME, ALARM, WATCHDOG, APP, GUARD }
+enum class Trigger { BOOT, POWER, SCREEN, TIME, ALARM, WATCHDOG, APP, GUARD, SERVICE }
 
 /** 一次下发尝试的记录：什么时候、因为什么、想开还是关、结果如何。 */
 data class Attempt(

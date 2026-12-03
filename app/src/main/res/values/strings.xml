@@ -56,4 +56,6 @@
     <string name="diag_log_copy">Copy</string>
     <string name="diag_log_copied">Log copied</string>
     <string name="action_close">Close</string>
+    <string name="service_channel_name">Schedule service</string>
+    <string name="service_text">Watching the schedule</string>
 </resources>

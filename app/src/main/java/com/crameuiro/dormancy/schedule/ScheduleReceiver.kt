@@ -6,6 +6,7 @@ import android.content.Intent
 import com.crameuiro.dormancy.App
 import com.crameuiro.dormancy.data.DiagLog
 import com.crameuiro.dormancy.data.Trigger
+import com.crameuiro.dormancy.service.DormancyService
 
 /**
  * 所有入口都只做一件事：按“此刻应该在窗口内还是窗口外”重新对齐一次。
@@ -24,6 +25,7 @@ class ScheduleReceiver : BroadcastReceiver() {
         if (trigger == Trigger.BOOT || trigger == Trigger.POWER || trigger == Trigger.SCREEN) {
             Retry.schedule(context, trigger)
         }
+        DormancyService.ensure(context)
         when (trigger) {
             Trigger.BOOT -> Guard.arm(context, Guard.BOOT_WINDOW_MS)
             Trigger.ALARM, Trigger.POWER -> Guard.arm(context, Guard.SHORT_WINDOW_MS)
