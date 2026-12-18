@@ -1,7 +1,11 @@
 package com.crameuiro.dormancy.power
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.BatteryManager
+import android.os.PowerManager
 import android.provider.Settings
 import com.crameuiro.dormancy.data.WorkMode
 import rikka.shizuku.Shizuku
@@ -44,10 +48,29 @@ object PowerTool {
     }
 
     /**
-     * 直接读 Settings.Global 的 low_power 值判断省电模式当前是否开启。
-     * 读全局设置不需要权限，也不依赖工作方式，即使用户手动开启过也能读出来。
+     * 省电模式是否真的开着。Settings.Global 的 low_power 只是“请求值”：设备插着电源时
+     * 系统会拒绝开启（BatterySaverStateMachine.enableBatterySaverLocked:
+     * if (enable && mIsPowered) return;），但设置值仍会留在 1。
+     * 所以必须问 PowerManager（它读的是 BatterySaverController 是否 enabled）。
      */
-    fun isBatterySaverOn(context: Context): Boolean = batterySaverRaw(context) == 1
+    fun isBatterySaverOn(context: Context): Boolean = isPowerSaveMode(context)
+
+    fun isPowerSaveMode(context: Context): Boolean = try {
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+    } catch (t: Throwable) {
+        false
+    }
+
+    /**
+     * 是否接着电源（有线 / 无线 / Dock）。系统用来拒绝开启省电模式的 mIsPowered
+     * 正是由插头类型（plugType != 0）得出的，所以这里读同一个信号。
+     */
+    fun isPluggedIn(context: Context): Boolean = try {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    } catch (t: Throwable) {
+        false
+    }
 
     /** 原始值（0/1，读不到时返回 -1）。开机早期这个值可能还是上次关机前的残留。 */
     fun batterySaverRaw(context: Context): Int = try {

@@ -13,8 +13,9 @@ object DiagLog {
 
     const val FILE_NAME = "dormancy.log"
 
-    private const val MAX_BYTES = 64 * 1024
-    private const val KEEP_LINES = 300
+    // 一晚上大约 400 行：1200 行能留住最近两三天的记录，足够查“昨晚为什么没开”。
+    private const val MAX_BYTES = 256 * 1024
+    private const val KEEP_LINES = 1200
     private val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
 
     @Synchronized
@@ -27,7 +28,7 @@ object DiagLog {
     }
 
     /** 最近的若干行，新行在后。 */
-    fun read(context: Context, lines: Int = 300): String = runCatching {
+    fun read(context: Context, lines: Int = KEEP_LINES): String = runCatching {
         val file = file(context)
         if (!file.exists()) {
             ""

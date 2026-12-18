@@ -25,6 +25,9 @@ object Sync {
     /** 开启/关闭后等一会儿再读一次，确认没有被系统策略立刻改回去。 */
     private const val VERIFY_DELAY_MS = 8_000L
 
+    /** 先写 0 清掉残留，等系统处理完这次设置变更；接着写 1 才会被当成一次新的变更。 */
+    private const val STALE_RESET_DELAY_MS = 600L
+
     fun run(
         context: Context,
         prefs: Prefs,
@@ -50,27 +53,66 @@ object Sync {
 
         val desired = Scheduler.isInWindow(state.startMinute, state.endMinute, state.days)
         val raw = PowerTool.batterySaverRaw(context)
-        val actual = raw == 1
+        // Settings.Global.low_power 只是“请求值”，不代表真的开着：设备插着电源时系统会拒绝
+        // 开启（BatterySaverStateMachine.enableBatterySaverLocked: if (enable && mIsPowered)
+        // return;），但设置值仍留在 1。真正的状态必须问 PowerManager（它读的是
+        // BatterySaverController 是否 enabled）。
+        val actual = PowerTool.isPowerSaveMode(context)
+        val plugged = PowerTool.isPluggedIn(context)
         DiagLog.append(
             context,
-            tag + " want=" + flag(desired) + " low_power=" + raw +
-                " sticky=" + PowerTool.stickyRaw(context) +
+            tag + " want=" + flag(desired) + " actual=" + flag(actual) + " low_power=" + raw +
+                " plugged=" + flag(plugged) + " sticky=" + PowerTool.stickyRaw(context) +
                 " exact=" + Scheduler.canScheduleExact(context)
         )
 
         if (desired == actual) {
-            // 值已经是目标状态，不需要动。刚开机时这个值可能还是残留的 1，
-            // 那种情况下系统会在启动过程中自己把它清成 0，随后的守护或解锁会补上。
+            // 状态已经一致，不需要动。如果还留着反方向的 low_power=1（例如上次充电时留下的），
+            // 清掉它：否则以后再写 1 时值没有变化，系统不会重新处理这个设置。
+            if (!desired && raw == 1) {
+                val cleared = PowerTool.applyBatterySaver(context, state.workMode, false)
+                DiagLog.append(
+                    context,
+                    tag + " clear stale low_power=1 " +
+                        if (cleared.isSuccess) "ok" else "failed: " + cleared.exceptionOrNull()?.message
+                )
+            }
             if (state.appliedOn != desired) prefs.setAppliedOn(desired)
             if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
             return
         }
 
-        // 该关但省电模式是用户自己开的：保持不动。
-        if (!desired && state.appliedOn != true) {
-            DiagLog.append(context, tag + " skip: turned on by hand")
+        if (!desired) {
+            // 该关但省电模式是用户自己开的：保持不动。
+            if (state.appliedOn != true) {
+                DiagLog.append(context, tag + " skip: turned on by hand")
+                if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
+                return
+            }
+        } else if (plugged) {
+            // 充电时系统会拒绝开启省电模式。这时不要写 low_power=1：值会留在 1，
+            // 拔电后会被当成“已经开了”而跳过。之前的残留也清掉，等拔电广播或下一次巡检再开。
+            if (raw == 1) {
+                val cleared = PowerTool.applyBatterySaver(context, state.workMode, false)
+                DiagLog.append(
+                    context,
+                    tag + " charging: clear low_power=1 " +
+                        if (cleared.isSuccess) "ok" else "failed: " + cleared.exceptionOrNull()?.message
+                )
+            }
+            DiagLog.append(context, tag + " defer: plugged in, battery saver cannot be enabled while powered")
             if (isKeyMoment(trigger)) prefs.recordAttempt(skipped(trigger, desired, raw))
             return
+        } else if (raw == 1) {
+            // low_power 已经是 1 但系统实际没开（上次充电时写入的残留）。再写一次 1 值不会变，
+            // 系统就不会重新处理；先写 0 再写 1，让它重新走一遍开启流程。
+            val reset = PowerTool.applyBatterySaver(context, state.workMode, false)
+            DiagLog.append(
+                context,
+                tag + " reset stale low_power=1 " +
+                    if (reset.isSuccess) "ok" else "failed: " + reset.exceptionOrNull()?.message
+            )
+            runCatching { Thread.sleep(STALE_RESET_DELAY_MS) }
         }
 
         val startedAt = System.currentTimeMillis()
@@ -90,11 +132,12 @@ object Sync {
         var reverted = false
         if (verify) {
             runCatching { Thread.sleep(VERIFY_DELAY_MS) }
-            val after = PowerTool.batterySaverRaw(context)
-            reverted = (after == 1) != desired
+            val after = PowerTool.isPowerSaveMode(context)
+            reverted = after != desired
             DiagLog.append(
                 context,
-                tag + " verify low_power=" + after + if (reverted) " (reverted)" else ""
+                tag + " verify actual=" + flag(after) + " low_power=" + PowerTool.batterySaverRaw(context) +
+                    if (reverted) " (reverted)" else ""
             )
             if (reverted) Guard.arm(context, Guard.SHORT_WINDOW_MS)
         }

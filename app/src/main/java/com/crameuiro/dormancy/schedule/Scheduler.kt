@@ -12,11 +12,17 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 
 object Scheduler {
 
     const val ACTION_ENABLE = "com.crameuiro.dormancy.action.ENABLE"
     const val ACTION_DISABLE = "com.crameuiro.dormancy.action.DISABLE"
+
+    /** 每次巡检都会重新排一次闹钟，只在计划内容变化时记一行，免得把日志刷满。 */
+    @Volatile
+    private var lastPlanLog: String? = null
+    private val lastAlarmLogs = ConcurrentHashMap<String, String>()
 
     fun isDayEnabled(days: Int, day: DayOfWeek): Boolean =
         days and (1 shl (day.value - 1)) != 0
@@ -61,7 +67,11 @@ object Scheduler {
         alarmManager.cancel(pendingIntent(context, ACTION_ENABLE, PendingIntent.FLAG_UPDATE_CURRENT))
         alarmManager.cancel(pendingIntent(context, ACTION_DISABLE, PendingIntent.FLAG_UPDATE_CURRENT))
         if (!state.scheduleEnabled || state.days and AppState.ALL_DAYS == 0) {
-            DiagLog.append(context, "plan none")
+            val planLine = "plan none"
+            if (lastPlanLog != planLine) {
+                lastPlanLog = planLine
+                DiagLog.append(context, planLine)
+            }
             return
         }
         val now = LocalDateTime.now()
@@ -77,11 +87,12 @@ object Scheduler {
                 scheduleAt(context, ACTION_DISABLE, it)
             }
         }
-        DiagLog.append(
-            context,
-            "plan enable=" + short(enableAt) + " disable=" + short(disableAt) +
-                " exact=" + canScheduleExact(context)
-        )
+        val planLine = "plan enable=" + short(enableAt) + " disable=" + short(disableAt) +
+            " exact=" + canScheduleExact(context)
+        if (lastPlanLog != planLine) {
+            lastPlanLog = planLine
+            DiagLog.append(context, planLine)
+        }
     }
 
     private fun short(at: LocalDateTime?): String =
@@ -109,7 +120,8 @@ object Scheduler {
         val pendingIntent = pendingIntent(context, action, PendingIntent.FLAG_UPDATE_CURRENT)
         val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
-        DiagLog.append(context, "alarm " + action.substringAfterLast('.') + " at " + short(at) + " exact=" + exact)
+        val alarmLine = "alarm " + action.substringAfterLast('.') + " at " + short(at) + " exact=" + exact
+        if (lastAlarmLogs.put(action, alarmLine) != alarmLine) DiagLog.append(context, alarmLine)
         try {
             if (exact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pendingIntent)

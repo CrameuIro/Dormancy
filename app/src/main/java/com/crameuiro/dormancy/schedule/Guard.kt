@@ -73,12 +73,14 @@ object Guard {
         Sync.run(context, appPrefs, Trigger.GUARD, verify = true)
 
         val desired = Scheduler.isInWindow(state.startMinute, state.endMinute, state.days)
+        val actual = PowerTool.isPowerSaveMode(context)
         val raw = PowerTool.batterySaverRaw(context)
-        val stable = if (desired == (raw == 1)) sp.getInt(KEY_STABLE, 0) + 1 else 0
+        val stable = if (desired == actual) sp.getInt(KEY_STABLE, 0) + 1 else 0
         sp.edit().putInt(KEY_STABLE, stable).apply()
         DiagLog.append(
             context,
-            "guard tick want=" + flag(desired) + " low_power=" + raw + " stable=" + stable
+            "guard tick want=" + flag(desired) + " actual=" + flag(actual) +
+                " low_power=" + raw + " stable=" + stable
         )
         if (stable >= STABLE_TICKS) {
             disarm(context, "state is stable")
